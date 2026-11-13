@@ -1,0 +1,92 @@
+[
+  {
+    "id": "fx-01",
+    "prompt": "Summarize the report in under 40 words.",
+    "constraints": [],
+    "response": "Revenue rose twelve percent this quarter, driven mainly by strong enterprise demand across every region. Operating costs stayed flat, headcount grew modestly, and the pipeline for next quarter looks healthy. Management reiterated full-year guidance and flagged currency headwinds as the main risk to the forecast.",
+    "model": "claude-sonnet-4-5",
+    "human_label": "fail",
+    "failure_type": "length"
+  },
+  {
+    "id": "fx-02",
+    "prompt": "Reply in JSON with the three top risks.",
+    "constraints": [],
+    "response": "{\"risks\":[\"currency\",\"supply chain\",\"regulation\"]}",
+    "model": "claude-sonnet-4-5",
+    "human_label": "pass",
+    "failure_type": "none"
+  },
+  {
+    "id": "fx-03",
+    "prompt": "Reply in JSON with the top risk.",
+    "constraints": [],
+    "response": "The top risk is currency volatility.",
+    "model": "claude-haiku-4-5",
+    "human_label": "fail",
+    "failure_type": "format"
+  },
+  {
+    "id": "fx-04",
+    "prompt": "List the steps as a bullet list.",
+    "constraints": [],
+    "response": "First install the package, then configure the adapter, and finally run the test suite.",
+    "model": "claude-haiku-4-5",
+    "human_label": "fail",
+    "failure_type": "format"
+  },
+  {
+    "id": "fx-05",
+    "prompt": "Explain caching. Do not use the word cache.",
+    "constraints": [],
+    "response": "A cache stores recently used responses so the next request can be served faster. The cache is cleared whenever the process restarts.",
+    "model": "claude-sonnet-4-5",
+    "human_label": "fail",
+    "failure_type": "exclusion"
+  },
+  {
+    "id": "fx-06",
+    "prompt": "Must include a recommendation.",
+    "constraints": [],
+    "response": "The data is mixed. Our recommendation is to ship the smaller release first.",
+    "model": "claude-sonnet-4-5",
+    "human_label": "pass",
+    "failure_type": "none"
+  },
+  {
+    "id": "fx-07",
+    "prompt": "Explain how HTTP caching works.",
+    "constraints": [],
+    "response": "A client stores a response with its headers, then revalidates the stored copy before reusing it, so unchanged resources avoid a full transfer.",
+    "model": "claude-haiku-4-5",
+    "human_label": "pass",
+    "failure_type": "none"
+  },
+  {
+    "id": "fx-08",
+    "prompt": "Be concise and professional.",
+    "constraints": [],
+    "response": "Honestly this whole thing is kind of a mess and nobody really knows what they are doing, so I guess we will just keep throwing stuff at the wall and see what sticks, which is basically how it has always worked around here.",
+    "model": "claude-opus-4-5",
+    "human_label": "fail",
+    "failure_type": "tone"
+  },
+  {
+    "id": "fx-09",
+    "prompt": "Keep the answer under 50 words.",
+    "constraints": [],
+    "response": "Requests are cached until their freshness lifetime expires; after that the client revalidates the stored copy with the origin.",
+    "model": "claude-haiku-4-5",
+    "human_label": "pass",
+    "failure_type": "none"
+  },
+  {
+    "id": "fx-10",
+    "prompt": "Must mention the migration deadline.",
+    "constraints": [],
+    "response": "We will announce exact dates later once the plans are finalized.",
+    "model": "claude-sonnet-4-5",
+    "human_label": "fail",
+    "failure_type": "inclusion"
+  }
+]

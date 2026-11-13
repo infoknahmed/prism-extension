@@ -14,6 +14,9 @@ const path = require('path');
 const ROOT = path.join(__dirname, '..');
 const DIST = path.join(ROOT, 'dist');
 
+// Entries that import the TypeScript core/adapters and must be bundled.
+const BUNDLED = new Set(['content.js']);
+
 function copy(src, dest) {
   fs.mkdirSync(path.dirname(dest), { recursive: true });
   fs.copyFileSync(src, dest);
@@ -57,16 +60,21 @@ async function main() {
     const dest = path.join(DIST, rel);
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     if (esbuild) {
+      const bundle = BUNDLED.has(rel);
       await esbuild.build({
         entryPoints: [src],
         outfile: dest,
-        bundle: false,
+        bundle,
+        ...(bundle ? { format: 'iife' } : {}),
         minify: true,
         keepNames: true,
         legalComments: 'none',
         target: ['chrome100', 'firefox113'],
         logLevel: 'error'
       });
+    } else if (BUNDLED.has(rel)) {
+      console.error('[build] FAIL — esbuild is required to bundle ' + rel + ' and the TypeScript core.');
+      process.exit(1);
     } else {
       console.warn('[build] esbuild not installed — copying unminified: ' + rel);
       copy(src, dest);

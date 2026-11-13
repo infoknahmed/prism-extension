@@ -1,3 +1,6 @@
+import { analyzeTurn, extractConstraints } from './packages/core/index.ts';
+import { CLAUDE_ASSISTANT_MESSAGE_SELECTOR, getLastResponse, getLastResponseElement } from './packages/adapters/claude-adapter.ts';
+
 /**
  * Prism — content script.
  * Injects a floating coach button on supported AI chat sites, reads the
@@ -557,6 +560,198 @@
     }
   }
 
+  // ---------------------------------------------- constraint engine (local)
+
+  const CORE = { analyzeTurn, extractConstraints };
+  let lastPromptText = '';
+  let submittedPrompt = '';
+  let lastResponseText = '';
+  let responseCountAtSubmit = 0;
+  let responseTimer = null;
+  let presendEl = null;
+  let attributionHost = null;
+  let attributionPop = null;
+
+  function constraintsForPrompt(text) {
+    try { return CORE.extractConstraints(text || ''); } catch (_) { return []; }
+  }
+
+  // Heuristic pre-send score: explicit, checkable constraints raise it.
+  function presendScore(count) {
+    return Math.min(100, 40 + count * 20);
+  }
+
+  function ensurePresendBadge() {
+    if (presendEl) return presendEl;
+    presendEl = document.createElement('div');
+    presendEl.id = 'prism-presend';
+    presendEl.style.cssText = [
+      'position:fixed', 'z-index:2147483644', 'display:none',
+      'padding:3px 9px', 'border-radius:999px', 'pointer-events:none',
+      'background:#14141b', 'color:#e8e8f0', 'border:1px solid #2c2c3a',
+      "font:11.5px/1.4 ui-sans-serif,system-ui,-apple-system,'Segoe UI',Roboto,sans-serif",
+      'box-shadow:0 4px 14px rgba(0,0,0,.3)', 'white-space:nowrap'
+    ].join(';');
+    document.documentElement.appendChild(presendEl);
+    return presendEl;
+  }
+
+  function updatePresend() {
+    const input = findInput();
+    const badge = ensurePresendBadge();
+    if (!input) { badge.style.display = 'none'; return; }
+
+    const text = readInput(input).trim();
+    if (!text) {
+      // Input cleared: the text we last saw was just submitted.
+      if (lastPromptText) {
+        markSubmitted(lastPromptText);
+        lastPromptText = '';
+      }
+      badge.style.display = 'none';
+      return;
+    }
+    if (text !== lastPromptText) lastPromptText = text;
+
+    const count = constraintsForPrompt(text).length;
+    badge.textContent = 'Constraint score ' + presendScore(count) + ' · ' + count +
+      ' check' + (count === 1 ? '' : 's');
+    badge.style.display = 'block';
+
+    const rect = input.getBoundingClientRect();
+    const width = badge.offsetWidth || 180;
+    badge.style.left = Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8)) + 'px';
+    badge.style.top = Math.max(6, rect.top - 28) + 'px';
+  }
+
+  function isStreaming() {
+    return !!document.querySelector('[data-is-streaming="true"]');
+  }
+
+  function assistantNodeCount() {
+    try { return document.querySelectorAll(CLAUDE_ASSISTANT_MESSAGE_SELECTOR).length; } catch (_) { return 0; }
+  }
+
+  // Remember which prompt was sent and how many assistant messages existed at
+  // that moment, so an older response is never judged against a newer prompt.
+  function markSubmitted(promptText) {
+    const text = (promptText || '').trim();
+    if (!text) return;
+    submittedPrompt = text;
+    responseCountAtSubmit = assistantNodeCount();
+    try { lastResponseText = getLastResponse() || ''; } catch (_) { lastResponseText = ''; }
+  }
+
+  function scheduleResponseCheck() {
+    if (SITE !== 'claude') return;
+    clearTimeout(responseTimer);
+    responseTimer = setTimeout(checkResponse, 1000);
+  }
+
+  function checkResponse() {
+    if (SITE !== 'claude') return;
+    if (isStreaming()) { scheduleResponseCheck(); return; }
+    if (!submittedPrompt) return;
+
+    // Wait for a genuinely new assistant message, not an older one finishing.
+    if (assistantNodeCount() <= responseCountAtSubmit) return;
+
+    let response = null;
+    try { response = getLastResponse(); } catch (_) { response = null; }
+    if (!response || response === lastResponseText) return;
+    lastResponseText = response;
+
+    const constraints = constraintsForPrompt(submittedPrompt);
+    let findings = [];
+    try {
+      findings = CORE.analyzeTurn({ prompt: submittedPrompt, constraints, response, model: 'claude' });
+    } catch (_) { return; }
+
+    const errors = findings.filter((finding) => finding.severity === 'error');
+    if (!errors.length) return;
+
+    let anchor = null;
+    try { anchor = getLastResponseElement(); } catch (_) { anchor = null; }
+    if (!anchor) return;
+    showMissedBadge(anchor, errors);
+  }
+
+  function showMissedBadge(anchor, findings) {
+    // The badge is a sibling, never a child: response text stays untouched.
+    const parent = anchor.parentNode;
+    if (!parent) return;
+    const previous = parent.querySelector('[data-prism-missed]');
+    if (previous) previous.remove();
+
+    const badge = document.createElement('button');
+    badge.type = 'button';
+    badge.setAttribute('data-prism-missed', '1');
+    badge.textContent = '⚠ Constraint Missed';
+    badge.style.cssText = [
+      'display:inline-flex', 'align-items:center', 'gap:4px', 'margin:6px 0 0',
+      'padding:2px 8px', 'border-radius:999px', 'border:1px solid #ef4444',
+      'background:rgba(239,68,68,.12)', 'color:#ef4444', 'cursor:pointer',
+      "font:11.5px/1.5 ui-sans-serif,system-ui,sans-serif", 'font-weight:600'
+    ].join(';');
+    badge.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      showAttribution(badge, findings);
+    });
+    anchor.insertAdjacentElement('afterend', badge);
+  }
+
+  function ensureAttributionUI() {
+    if (attributionHost) return attributionPop;
+    attributionHost = document.createElement('div');
+    attributionHost.id = 'prism-attribution-host';
+    attributionHost.style.cssText = 'position:fixed; z-index:2147483647;';
+    const shadow = attributionHost.attachShadow({ mode: 'open' });
+    shadow.innerHTML =
+      '<style>' +
+      ':host{all:initial}' +
+      '.pop{max-width:340px;background:#14141b;color:#e8e8f0;border:1px solid #3a2c33;' +
+      'border-radius:10px;padding:10px 12px;box-shadow:0 12px 34px rgba(0,0,0,.45);' +
+      "font:12px/1.5 ui-sans-serif,system-ui,-apple-system,'Segoe UI',Roboto,sans-serif}" +
+      '.pop h4{margin:0 0 6px;font-size:12px;color:#ef4444}' +
+      '.item{margin:0 0 8px}.item:last-child{margin-bottom:0}' +
+      '.item b{display:block;font-weight:600}.item span{display:block;opacity:.72;margin-top:2px}' +
+      '</style><div class="pop"></div>';
+    attributionPop = shadow.querySelector('.pop');
+    document.documentElement.appendChild(attributionHost);
+    return attributionPop;
+  }
+
+  function hideAttribution() {
+    if (attributionHost) attributionHost.style.display = 'none';
+  }
+
+  function showAttribution(badge, findings) {
+    const pop = ensureAttributionUI();
+    pop.innerHTML = '<h4>Constraint Missed</h4>' + findings.map((finding) =>
+      '<div class="item"><b>' + esc(finding.message) + '</b>' +
+      (finding.attribution ? '<span>' + esc(finding.attribution) + '</span>' : '') +
+      '</div>').join('');
+
+    attributionHost.style.display = 'block';
+    const rect = badge.getBoundingClientRect();
+    const width = pop.offsetWidth || 300;
+    const height = pop.offsetHeight || 120;
+    const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8));
+    let top = rect.bottom + 8;
+    if (top + height > window.innerHeight - 8) top = Math.max(8, rect.top - height - 8);
+    attributionHost.style.left = left + 'px';
+    attributionHost.style.top = top + 'px';
+
+    // Defer so the opening click does not immediately dismiss the popover.
+    setTimeout(() => {
+      document.addEventListener('click', hideAttribution, { once: true, capture: true });
+      document.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape') hideAttribution();
+      }, { once: true, capture: true });
+    }, 0);
+  }
+
   // ------------------------------------------------------- observers
 
   let repositionScheduled = false;
@@ -578,7 +773,9 @@
       startObservers._t = setTimeout(() => {
         ensureFab();
         positionFab();
+        updatePresend();
       }, 350);
+      scheduleResponseCheck();
     });
     mo.observe(document.body || document.documentElement, { childList: true, subtree: true });
   }
@@ -608,5 +805,26 @@
     ensureFab();
     startObservers();
     window.addEventListener('resize', positionFab);
+
+    // Pre-send constraint score, updated as the user types.
+    document.addEventListener('input', (event) => {
+      const input = findInput();
+      if (!input) return;
+      if (event.target !== input && !input.contains(event.target)) return;
+      updatePresend();
+    }, true);
+    window.addEventListener('resize', updatePresend);
+    window.addEventListener('scroll', () => {
+      if (presendEl && presendEl.style.display !== 'none') updatePresend();
+    }, true);
+
+    // Enter submits on Claude; record the prompt before the DOM updates.
+    document.addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter' || event.shiftKey) return;
+      const input = findInput();
+      if (!input) return;
+      if (event.target !== input && !input.contains(event.target)) return;
+      markSubmitted(readInput(input));
+    }, true);
   })();
 })();
